@@ -11,8 +11,10 @@
 import 'material-design-icons-iconfont';
 
 import { getItemTextLines } from 'apps/legacy/features/playback/utils/itemText';
+import { getBestTrickplayResolution, getTrickplayImageUrl, getTrickplayTile } from 'apps/legacy/features/playback/utils/trickplay';
 import { playbackManager } from 'components/playback/playbackmanager';
 import globalize from 'lib/globalize';
+import { ServerConnections } from 'lib/jellyfin-apiclient';
 import { getDisplayRunningTime } from 'scripts/datetime';
 import { currentSettings as userSettings } from 'scripts/settings/userSettings';
 import Events from 'utils/events';
@@ -30,6 +32,10 @@ type Item = any;
 const DEFAULT_WIDTH = 480;
 const CONTROLS_HIDE_DELAY_MS = 2500;
 const SEEK_STEPS = 1000;
+/** Trickplay preview width as a fraction of the window width, clamped to a pixel range. */
+const TRICKPLAY_WIDTH_RATIO = 0.3;
+const TRICKPLAY_MIN_WIDTH = 120;
+const TRICKPLAY_MAX_WIDTH = 240;
 /** Skip lengths (in seconds) that have an icon with the number in it. */
 const SKIP_ICON_SECONDS = [5, 10, 30];
 
@@ -222,7 +228,14 @@ export class DocumentPip {
                     <button type="button" class="documentPipButton documentPipPrevious" title="${globalize.translate('ButtonPreviousTrack')}">
                         <span class="material-icons skip_previous" aria-hidden="true"></span>
                     </button>
-                    <input type="range" class="documentPipSeek" min="0" max="${SEEK_STEPS}" step="1" value="0" />
+                    <div class="documentPipSeekContainer">
+                        <div class="documentPipPreview hide">
+                            <div class="documentPipPreviewImage"></div>
+                            <div class="documentPipPreviewChapter"></div>
+                            <div class="documentPipPreviewTime"></div>
+                        </div>
+                        <input type="range" class="documentPipSeek" min="0" max="${SEEK_STEPS}" step="1" value="0" />
+                    </div>
                     <button type="button" class="documentPipButton documentPipNext" title="${globalize.translate('ButtonNextTrack')}">
                         <span class="material-icons skip_next" aria-hidden="true"></span>
                     </button>
@@ -258,9 +271,19 @@ export class DocumentPip {
         if (seek) {
             seek.addEventListener('input', () => {
                 seek.dataset.dragging = 'true';
+                this.showPreview(parseInt(seek.value, 10) / SEEK_STEPS);
+            });
+            seek.addEventListener('pointermove', e => {
+                const rect = seek.getBoundingClientRect();
+                if (seek.dataset.dragging || !rect.width) return;
+                this.showPreview(Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1));
+            });
+            seek.addEventListener('pointerleave', () => {
+                if (!seek.dataset.dragging) this.hidePreview();
             });
             seek.addEventListener('change', () => {
                 delete seek.dataset.dragging;
+                this.hidePreview();
 
                 const duration = playbackManager.duration(player);
                 if (duration) {
@@ -494,5 +517,93 @@ export class DocumentPip {
         const enabled = this.getSubtitleStreamIndex() !== -1;
         setIcon(button, enabled ? 'closed_caption' : 'closed_caption_disabled');
         button.setAttribute('aria-pressed', String(enabled));
+    }
+
+    /**
+     * Shows the seek preview (trickplay thumbnail, chapter and time) above the seek bar.
+     * @param fraction The position on the seek bar, from 0 to 1.
+     */
+    private showPreview(fraction: number) {
+        const overlay = this.overlay;
+        const pipWindow = this.pipWindow;
+        if (!overlay || !pipWindow) return;
+
+        const preview = overlay.querySelector<HTMLElement>('.documentPipPreview');
+        const seek = overlay.querySelector<HTMLElement>('.documentPipSeek');
+        const image = overlay.querySelector<HTMLElement>('.documentPipPreviewImage');
+        const chapterElem = overlay.querySelector('.documentPipPreviewChapter');
+        const timeElem = overlay.querySelector('.documentPipPreviewTime');
+        if (!preview || !seek || !image || !chapterElem || !timeElem) return;
+
+        const { player } = this.options;
+        const duration = playbackManager.duration(player);
+        if (!duration) return;
+
+        const positionTicks = Math.round(duration * fraction);
+        const item = playbackManager.currentItem(player);
+
+        this.updatePreviewImage(image, item, positionTicks);
+
+        let chapterName = '';
+        for (const chapter of item?.Chapters || []) {
+            if (positionTicks < chapter.StartPositionTicks) break;
+            chapterName = chapter.Name || '';
+        }
+        chapterElem.textContent = chapterName;
+        chapterElem.classList.toggle('hide', !chapterName);
+        timeElem.textContent = getDisplayRunningTime(positionTicks);
+
+        // Center the preview over the position, but keep it inside the window
+        preview.classList.remove('hide');
+        const seekRect = seek.getBoundingClientRect();
+        const previewWidth = preview.offsetWidth;
+        const margin = 4;
+        const left = Math.min(
+            Math.max(seekRect.left + seekRect.width * fraction - previewWidth / 2, margin),
+            pipWindow.innerWidth - previewWidth - margin
+        );
+        preview.style.left = `${left - seekRect.left}px`;
+
+        this.showControls();
+    }
+
+    private updatePreviewImage(image: HTMLElement, item: Item, positionTicks: number) {
+        const pipWindow = this.pipWindow;
+        const mediaSourceId = playbackManager.currentMediaSource(this.options.player)?.Id;
+        if (!pipWindow || !item || !mediaSourceId) {
+            image.classList.add('hide');
+            return;
+        }
+
+        const displayWidth = Math.round(Math.min(
+            Math.max(pipWindow.innerWidth * TRICKPLAY_WIDTH_RATIO, TRICKPLAY_MIN_WIDTH),
+            TRICKPLAY_MAX_WIDTH
+        ));
+        const info = getBestTrickplayResolution(item.Trickplay?.[mediaSourceId], displayWidth * pipWindow.devicePixelRatio);
+        const tile = info && getTrickplayTile(info, positionTicks);
+        if (!info?.Width || !info.Height || !info.TileWidth || !info.TileHeight || !tile) {
+            image.classList.add('hide');
+            return;
+        }
+
+        const api = ServerConnections.getApi(item.ServerId);
+        if (!api) {
+            image.classList.add('hide');
+            return;
+        }
+
+        const scale = displayWidth / info.Width;
+        const imgSrc = getTrickplayImageUrl(api, item.Id, mediaSourceId, info.Width, tile.index);
+
+        image.style.width = `${displayWidth}px`;
+        image.style.height = `${Math.round(info.Height * scale)}px`;
+        image.style.backgroundImage = `url('${imgSrc}')`;
+        image.style.backgroundSize = `${info.TileWidth * info.Width * scale}px ${info.TileHeight * info.Height * scale}px`;
+        image.style.backgroundPosition = `${-tile.column * info.Width * scale}px ${-tile.row * info.Height * scale}px`;
+        image.classList.remove('hide');
+    }
+
+    private hidePreview() {
+        this.overlay?.querySelector('.documentPipPreview')?.classList.add('hide');
     }
 }

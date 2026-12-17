@@ -93,6 +93,14 @@
     min-width: 0;
 }
 
+.documentPipSeekContainer {
+    position: relative;
+    display: flex;
+    flex-grow: 1;
+    align-items: center;
+    min-width: 0;
+}
+
 .documentPipSeek {
     flex-grow: 1;
     width: 100%;
@@ -121,6 +129,41 @@
     display: flex;
     align-items: center;
     gap: 0.1em;
+}
+
+.documentPipPreview {
+    position: absolute;
+    bottom: calc(100% + 0.6em);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.25em;
+    border-radius: 0.3em;
+    background: rgba(0, 0, 0, 0.85);
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.documentPipPreviewImage {
+    border-radius: 0.2em;
+    background-repeat: no-repeat;
+    background-color: #111;
+}
+
+.documentPipPreviewChapter {
+    max-width: 14em;
+    margin-top: 0.2em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.85em;
+    opacity: 0.85;
+}
+
+.documentPipPreviewTime {
+    margin-top: 0.15em;
+    font-size: 0.9em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 
 .documentPipButton {
