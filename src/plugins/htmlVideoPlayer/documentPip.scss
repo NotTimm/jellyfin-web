@@ -1,0 +1,189 @@
+.documentPip-body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #000;
+    color: #fff;
+}
+
+.videoPlayerContainer-documentPip {
+    z-index: auto;
+}
+
+.documentPipOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-family: inherit;
+    color: #fff;
+    cursor: none;
+    user-select: none;
+
+    .hide {
+        display: none !important;
+    }
+}
+
+/* Covers the whole window: clicking the video toggles playback, and it dims the video while the controls show */
+.documentPipClickArea {
+    position: absolute;
+    inset: 0;
+    background: transparent;
+    transition: background-color 0.2s ease-out;
+}
+
+.documentPipHeader,
+.documentPipCenter,
+.documentPipFooter {
+    position: relative;
+    opacity: 0;
+    transition: opacity 0.2s ease-out;
+    pointer-events: none;
+}
+
+.documentPipHeader {
+    padding: 0.6em 0.8em 1.6em;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent);
+    overflow: hidden;
+}
+
+.documentPipTitle,
+.documentPipSubtitle {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+}
+
+.documentPipTitle {
+    font-size: 1.05em;
+    font-weight: 600;
+}
+
+.documentPipSubtitle {
+    font-size: 0.85em;
+    opacity: 0.85;
+}
+
+/* Rewind, play/pause and fast forward float in the middle of the window */
+.documentPipCenter {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 1.2em;
+    transform: translate(-50%, -50%);
+}
+
+.documentPipFooter {
+    padding: 1.6em 0.5em 0.3em;
+    font-size: 0.85em;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent);
+}
+
+/* Previous episode, seek bar, next episode */
+.documentPipProgress {
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+    min-width: 0;
+}
+
+.documentPipSeek {
+    flex-grow: 1;
+    width: 100%;
+    min-width: 0;
+    margin: 0 0.3em;
+    accent-color: #00a4dc;
+    cursor: pointer;
+}
+
+/* Time on the left, mute and subtitles on the right */
+.documentPipBottomRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.3em 0 0.6em;
+}
+
+.documentPipTime {
+    font-size: 0.95em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+    white-space: nowrap;
+}
+
+.documentPipBottomButtons {
+    display: flex;
+    align-items: center;
+    gap: 0.1em;
+}
+
+.documentPipButton {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 2em;
+    height: 2em;
+    padding: 0.3em;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        background: rgba(255, 255, 255, 0.2);
+    }
+
+    .material-icons {
+        font-size: 1.4em;
+        text-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+    }
+}
+
+.documentPipButton-center {
+    width: 2.6em;
+    height: 2.6em;
+
+    .material-icons {
+        font-size: 1.9em;
+    }
+}
+
+.documentPipButton-large {
+    width: 3.4em;
+    height: 3.4em;
+    background: rgba(255, 255, 255, 0.18);
+
+    .material-icons {
+        font-size: 2.1em;
+    }
+
+    &:hover,
+    &:focus-visible {
+        background: rgba(255, 255, 255, 0.3);
+    }
+}
+
+.documentPipOverlay-visible,
+.documentPipOverlay-paused {
+    cursor: default;
+
+    .documentPipClickArea {
+        background: rgba(0, 0, 0, 0.25);
+    }
+
+    .documentPipHeader,
+    .documentPipCenter,
+    .documentPipFooter {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
