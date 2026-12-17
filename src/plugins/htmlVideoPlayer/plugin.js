@@ -46,6 +46,9 @@ import Events from '../../utils/events.ts';
 import { includesAny } from '../../utils/container.ts';
 import { isHls } from '../../utils/mediaSource.ts';
 
+import { DocumentPip } from './documentPip';
+import { isDocumentPipSupported } from './documentPipWindow';
+
 const NATIVE_UNSUPPORTED_SUBTITLE_CODECS = ['ssa', 'ass', 'pgssub', 'dvdsub', 'vobsub'];
 const ASS_SUBTITLE_CODECS = ['ssa', 'ass'];
 const VOBSUB_SUBTITLE_CODECS = ['dvdsub', 'vobsub'];
@@ -323,6 +326,10 @@ export class HtmlVideoPlayer {
      * @type {HTMLVideoElement | null | undefined}
      */
     #mediaElement;
+    /**
+     * @type {DocumentPip | null}
+     */
+    #documentPip = null;
     /**
      * @type {number}
      */
@@ -962,6 +969,11 @@ export class HtmlVideoPlayer {
         setBackdropTransparency(TRANSPARENCY_LEVEL.None);
         document.body.classList.remove('hide-scroll');
 
+        if (this.#documentPip) {
+            this.#documentPip.close(false);
+            this.#documentPip = null;
+        }
+
         const videoElement = this.#mediaElement;
 
         if (videoElement) {
@@ -1538,12 +1550,13 @@ export class HtmlVideoPlayer {
             const subtitleVerticalPosition = parseInt(subtitleAppearance.verticalPosition, 10);
 
             if (!this.#videoSubtitlesElem && !this.isSecondaryTrack(targetTextTrackIndex)) {
-                let subtitlesContainer = document.querySelector('.videoSubtitles');
+                const ownerDocument = videoElement.ownerDocument || document;
+                let subtitlesContainer = ownerDocument.querySelector('.videoSubtitles');
                 if (!subtitlesContainer) {
-                    subtitlesContainer = document.createElement('div');
+                    subtitlesContainer = ownerDocument.createElement('div');
                     subtitlesContainer.classList.add('videoSubtitles');
                 }
-                const subtitlesElement = document.createElement('div');
+                const subtitlesElement = ownerDocument.createElement('div');
                 subtitlesElement.classList.add('videoSubtitlesInner');
                 subtitlesContainer.appendChild(subtitlesElement);
                 this.#videoSubtitlesElem = subtitlesElement;
@@ -1551,9 +1564,10 @@ export class HtmlVideoPlayer {
                 videoElement.parentNode.appendChild(subtitlesContainer);
                 this.#currentTrackEvents = subtitleData.TrackEvents;
             } else if (!this.#videoSecondarySubtitlesElem && this.isSecondaryTrack(targetTextTrackIndex)) {
-                const subtitlesContainer = document.querySelector('.videoSubtitles');
+                const ownerDocument = videoElement.ownerDocument || document;
+                const subtitlesContainer = ownerDocument.querySelector('.videoSubtitles');
                 if (!subtitlesContainer) return;
-                const secondarySubtitlesElement = document.createElement('div');
+                const secondarySubtitlesElement = ownerDocument.createElement('div');
                 secondarySubtitlesElement.classList.add('videoSecondarySubtitlesInner');
                 // determine the order of the subtitles
                 if (subtitleVerticalPosition < 0) {
@@ -1592,15 +1606,24 @@ export class HtmlVideoPlayer {
      */
     setCueAppearance() {
         const elementId = `${this.id}-cuestyle`;
+        const cueCss = this.getCueCss(subtitleAppearanceHelper.getStyles(userSettings.getSubtitleAppearanceSettings()), '.htmlvideoplayer');
 
-        let styleElem = document.querySelector(`#${elementId}`);
-        if (!styleElem) {
-            styleElem = document.createElement('style');
-            styleElem.id = elementId;
-            document.getElementsByTagName('head')[0].appendChild(styleElem);
+        const documents = [document];
+        const pipDocument = this.#documentPip?.window?.document;
+        if (pipDocument) {
+            documents.push(pipDocument);
         }
 
-        styleElem.innerHTML = this.getCueCss(subtitleAppearanceHelper.getStyles(userSettings.getSubtitleAppearanceSettings()), '.htmlvideoplayer');
+        for (const doc of documents) {
+            let styleElem = doc.querySelector(`#${elementId}`);
+            if (!styleElem) {
+                styleElem = doc.createElement('style');
+                styleElem.id = elementId;
+                doc.getElementsByTagName('head')[0].appendChild(styleElem);
+            }
+
+            styleElem.innerHTML = cueCss;
+        }
     }
 
     /**
@@ -1780,7 +1803,8 @@ export class HtmlVideoPlayer {
      * @private
      */
     createMediaElement(options) {
-        const dlg = document.querySelector('.videoPlayerContainer');
+        // The container may have been moved to another document, such as a Picture-in-Picture window
+        const dlg = this.#videoDialog?.isConnected ? this.#videoDialog : document.querySelector('.videoPlayerContainer');
 
         if (!dlg) {
             return import('./style.scss').then(() => {
@@ -1933,6 +1957,8 @@ export class HtmlVideoPlayer {
             typeof video.webkitSupportsPresentationMode === 'function' && video.webkitSupportsPresentationMode('picture-in-picture') && typeof video.webkitSetPresentationMode === 'function'
             // Check standard PiP support
             || document.pictureInPictureEnabled
+            // Check Document Picture-in-Picture support
+            || isDocumentPipSupported()
         ) {
             list.push('PictureInPicture');
         }
@@ -2003,10 +2029,70 @@ export class HtmlVideoPlayer {
         console.error(`Picture in picture error: ${err}`);
     }
 
+    /**
+     * Updates the size of the subtitle renderers that draw on top of the video.
+     * @private
+     */
+    refreshSubtitleRendererSize = () => {
+        try {
+            this.#currentAssRenderer?.resize();
+        } catch (err) {
+            console.warn('[htmlVideoPlayer] failed to resize ASS renderer', err);
+        }
+
+        try {
+            this.#currentBitmapSubRenderer?.updateCanvasSize?.();
+        } catch (err) {
+            console.warn('[htmlVideoPlayer] failed to resize bitmap subtitle renderer', err);
+        }
+    };
+
+    /**
+     * @private
+     */
+    setDocumentPictureInPictureEnabled(isEnabled) {
+        if (!isEnabled) {
+            this.#documentPip?.close();
+            return;
+        }
+
+        const video = this.#mediaElement;
+        const container = this.#videoDialog;
+        if (!video || !container || this.#documentPip?.isOpen) {
+            return;
+        }
+
+        const documentPip = new DocumentPip({
+            player: this,
+            container,
+            video,
+            onLayoutChange: this.refreshSubtitleRendererSize,
+            onClose: () => {
+                if (this.#documentPip === documentPip) {
+                    this.#documentPip = null;
+                }
+            }
+        });
+        this.#documentPip = documentPip;
+
+        documentPip.open().catch((err) => {
+            if (this.#documentPip === documentPip) {
+                this.#documentPip = null;
+            }
+            HtmlVideoPlayer.onPictureInPictureError(err);
+        });
+    }
+
     setPictureInPictureEnabled(isEnabled) {
         const video = this.#mediaElement;
 
-        if (document.pictureInPictureEnabled) {
+        if (isDocumentPipSupported()) {
+            // Classic Picture-in-Picture can still be entered from the browser's own controls
+            if (!isEnabled && document.pictureInPictureElement) {
+                document.exitPictureInPicture().catch(HtmlVideoPlayer.onPictureInPictureError);
+            }
+            this.setDocumentPictureInPictureEnabled(isEnabled);
+        } else if (document.pictureInPictureEnabled) {
             if (video) {
                 if (isEnabled) {
                     video.requestPictureInPicture().catch(HtmlVideoPlayer.onPictureInPictureError);
@@ -2020,6 +2106,10 @@ export class HtmlVideoPlayer {
     }
 
     isPictureInPictureEnabled() {
+        if (this.#documentPip?.isOpen) {
+            return true;
+        }
+
         if (document.pictureInPictureEnabled) {
             return !!document.pictureInPictureElement;
         } else if (window.Windows) {

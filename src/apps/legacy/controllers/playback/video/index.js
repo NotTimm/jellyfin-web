@@ -1,6 +1,7 @@
 import escapeHtml from 'escape-html';
 
 import { PlayerEvent } from 'apps/legacy/features/playback/constants/playerEvent';
+import { getBestTrickplayResolution, getTrickplayImageUrl, getTrickplayTile } from 'apps/legacy/features/playback/utils/trickplay';
 import { AppFeature } from 'constants/appFeature';
 import { PluginType } from 'constants/pluginType';
 import { TICKS_PER_MINUTE, TICKS_PER_SECOND } from 'constants/time';
@@ -142,21 +143,9 @@ export default function (view) {
         trickplayResolution = null;
 
         const mediaSourceId = currentPlayer.streamInfo.mediaSource.Id;
-        const trickplayResolutions = item.Trickplay?.[mediaSourceId];
-        if (trickplayResolutions) {
-            // Prefer highest resolution <= 20% of total screen resolution width
-            let bestWidth;
-            const maxWidth = window.screen.width * window.devicePixelRatio * 0.2;
-            for (const [, info] of Object.entries(trickplayResolutions)) {
-                if (!bestWidth
-                        || (info.Width < bestWidth && bestWidth > maxWidth) // Objects not guaranteed to be sorted in any order, first width might be > maxWidth.
-                        || (info.Width > bestWidth && info.Width <= maxWidth)) {
-                    bestWidth = info.Width;
-                }
-            }
-
-            if (bestWidth) trickplayResolution = trickplayResolutions[bestWidth];
-        }
+        // Prefer highest resolution <= 20% of total screen resolution width
+        const maxWidth = window.screen.width * window.devicePixelRatio * 0.2;
+        trickplayResolution = getBestTrickplayResolution(item.Trickplay?.[mediaSourceId], maxWidth) || null;
     }
 
     function getDisplayTimeWithoutAmPm(date, showSeconds) {
@@ -1528,28 +1517,15 @@ export default function (view) {
         }
 
         // Update trickplay values
-        const currentTimeMs = positionTicks / 10_000;
-        const currentTile = Math.floor(currentTimeMs / trickplayInfo.Interval);
+        const tile = getTrickplayTile(trickplayInfo, positionTicks);
+        if (tile) {
+            const api = ServerConnections.getApi(item.ServerId);
+            const imgSrc = getTrickplayImageUrl(api, item.Id, mediaSourceId, trickplayInfo.Width, tile.index);
 
-        const tileSize = trickplayInfo.TileWidth * trickplayInfo.TileHeight;
-        const tileOffset = currentTile % tileSize;
-        const index = Math.floor(currentTile / tileSize);
-
-        const tileOffsetX = tileOffset % trickplayInfo.TileWidth;
-        const tileOffsetY = Math.floor(tileOffset / trickplayInfo.TileWidth);
-        const offsetX = -(tileOffsetX * trickplayInfo.Width);
-        const offsetY = -(tileOffsetY * trickplayInfo.Height);
-
-        const api = ServerConnections.getApi(item.ServerId);
-        // TODO: Support for this should be added to the SDK
-        const imgSrc = api.getUri(`Videos/${item.Id}/Trickplay/${trickplayInfo.Width}/${index}.jpg`, {
-            ApiKey: api.accessToken,
-            MediaSourceId: mediaSourceId
-        });
-
-        chapterThumb.style.backgroundImage = `url('${imgSrc}')`;
-        chapterThumb.style.backgroundPositionX = offsetX + 'px';
-        chapterThumb.style.backgroundPositionY = offsetY + 'px';
+            chapterThumb.style.backgroundImage = `url('${imgSrc}')`;
+            chapterThumb.style.backgroundPositionX = -(tile.column * trickplayInfo.Width) + 'px';
+            chapterThumb.style.backgroundPositionY = -(tile.row * trickplayInfo.Height) + 'px';
+        }
 
         chapterThumbText.textContent = datetime.getDisplayRunningTime(positionTicks);
         chapterThumbName.textContent = chapter?.Name || '';
